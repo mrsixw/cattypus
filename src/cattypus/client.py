@@ -1,10 +1,14 @@
 """The GitHub client."""
 
 import logging
+import math
 import threading
-import time
+from collections.abc import Callable
+from functools import partial
 from http import HTTPStatus
 from importlib.metadata import version
+from random import uniform
+from time import monotonic
 from typing import Any
 from urllib.parse import SplitResult, urlsplit
 
@@ -17,21 +21,66 @@ from .errors import (
     ForbiddenError,
     InvalidResponseError,
     NotFoundError,
+    RateLimitError,
+    RequestCancelledError,
+    SecondaryRateLimitError,
     UntrustedUrlError,
+)
+from .events import ClientEvent, ClientStats, RateLimitStatus, RetryEvent, WaitEvent
+from .gate import RequestGate
+from .ratelimits import (
+    is_primary_limit,
+    limit_resource,
+    limit_status,
+    reset_time,
+    secondary_limit_wait,
+    time_after,
 )
 from .tokens import Token
 
 __all__ = [
     "CattypusGitHubClient",
     "DEFAULT_CONNECT_TIMEOUT_SECONDS",
+    "DEFAULT_MAX_WAIT_SECONDS",
     "DEFAULT_READ_TIMEOUT_SECONDS",
     "GITHUB_URL",
+    "MAX_RETRIES",
+    "NEVER_WAIT",
+    "WAIT_AS_LONG_AS_ASKED",
 ]
 
 #: The web address of github.com, and the default for ``github_url``.
 GITHUB_URL = "https://github.com"
 DEFAULT_CONNECT_TIMEOUT_SECONDS = 5
 DEFAULT_READ_TIMEOUT_SECONDS = 30
+
+#: How many times a request is sent again before giving up.
+MAX_RETRIES = 3
+#: For ``max_rest_wait``: raise at once when GitHub asks for a pause.
+NEVER_WAIT = 0
+#: For ``max_rest_wait``: pause for however long GitHub asks.
+WAIT_AS_LONG_AS_ASKED = math.inf
+#: The longest pause GitHub may ask for if the app doesn't choose a limit.
+DEFAULT_MAX_WAIT_SECONDS = 60
+
+_BACKOFF_BASE = 2
+# Spreads out threads that failed together, so they don't retry together.
+_MAX_JITTER_SECONDS = 0.5
+# Any other method may have worked even though its reply was lost, and sending
+# it again could create a second issue or comment.
+_READ_METHODS = {"GET", "HEAD", "OPTIONS"}
+_TEMPORARY_STATUSES = {
+    HTTPStatus.BAD_GATEWAY,
+    HTTPStatus.SERVICE_UNAVAILABLE,
+    HTTPStatus.GATEWAY_TIMEOUT,
+}
+_TEMPORARY_FAILURES = (
+    requests.exceptions.ChunkedEncodingError,
+    requests.exceptions.ConnectionError,
+    requests.exceptions.Timeout,
+)
+# Older Enterprise servers don't name the limit a request spent from.
+_DEFAULT_RESOURCE = "core"
 
 # github.com serves its API from another host; Enterprise uses a path.
 _GITHUB_API_URL = "https://api.github.com"
@@ -53,7 +102,10 @@ _logger.addHandler(logging.NullHandler())
 class CattypusGitHubClient:
     """Talks to GitHub's API, on github.com or an Enterprise server.
 
-    One client can be shared between threads.
+    One client can be shared between threads, which then pause and stop
+    together. A used-up rate limit stops the client for good: every later
+    request raises the same error without being sent, so make a new client to
+    start again.
 
     Args:
         token: The token to send, as a string or a :class:`Token`. Use
@@ -64,9 +116,16 @@ class CattypusGitHubClient:
         user_agent: How the app identifies itself to GitHub.
         connect_timeout: Seconds to wait for a connection.
         read_timeout: Seconds to wait for GitHub to send something.
+        max_rest_wait: The longest pause, in seconds, to accept when GitHub
+            asks REST calls to slow down. A longer one raises
+            :class:`SecondaryRateLimitError`. :data:`NEVER_WAIT` and
+            :data:`WAIT_AS_LONG_AS_ASKED` are the extremes.
+        on_event: Called with a :class:`RetryEvent` or :class:`WaitEvent`
+            before each retry or pause, on the thread that is making the
+            request.
 
     Raises:
-        ValueError: If a URL or the token is unusable, or both URLs are given.
+        ValueError: If an argument is unusable, or both URLs are given.
     """
 
     def __init__(
@@ -78,13 +137,24 @@ class CattypusGitHubClient:
         user_agent: str | None = None,
         connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
         read_timeout: float = DEFAULT_READ_TIMEOUT_SECONDS,
+        max_rest_wait: float = DEFAULT_MAX_WAIT_SECONDS,
+        on_event: Callable[[ClientEvent], None] | None = None,
     ) -> None:
+        # Written this way round because every comparison with NaN is false.
+        if not max_rest_wait >= NEVER_WAIT:
+            raise ValueError("max_rest_wait must be a number of seconds, 0 or more.")
         self._token = token if isinstance(token, Token) else Token(token)
         self._api_url = _rest_url(github_url, api_url)
         self._origin = _origin(urlsplit(self._api_url))
         self._user_agent = user_agent or f"cattypus/{version('cattypus')}"
         self._timeout = (connect_timeout, read_timeout)
         self._local = threading.local()
+        self._max_rest_wait = max_rest_wait
+        self._on_event = on_event
+        self._gate = RequestGate()
+        self._stats_lock = threading.Lock()
+        self._rest_calls = 0
+        self._limits: dict[str, RateLimitStatus] = {}
 
     def rest(
         self,
@@ -124,6 +194,10 @@ class CattypusGitHubClient:
     ) -> requests.Response:
         """Make one REST call and return the raw, successful response.
 
+        A read that meets a temporary failure is retried. A write is retried
+        only when GitHub refused it for a rate limit, because one that failed
+        any other way may have worked.
+
         Args:
             method: The HTTP method.
             path: The API path, starting with a slash. An absolute URL is
@@ -137,11 +211,66 @@ class CattypusGitHubClient:
             AuthenticationError: If GitHub rejected the token.
             ForbiddenError: If the token isn't allowed to do this.
             NotFoundError: If it doesn't exist, or the token can't see it.
+            RateLimitError: If a rate limit is used up, here or in an earlier
+                request.
+            SecondaryRateLimitError: If GitHub asked for too long a pause, or
+                kept asking.
+            RequestCancelledError: If :meth:`cancel` was called.
             ConnectionFailedError: If GitHub couldn't be reached.
             CattypusError: For any other error status.
         """
         url = self._url_for(path)
-        started = time.monotonic()
+        can_repeat = method.upper() in _READ_METHODS
+        retry = 0  # Which retry comes next, should this attempt need one.
+        while True:
+            retry += 1
+            self._gate.wait_until_open()
+            try:
+                response = self._send(method, url, params=params, json=json)
+            except _TEMPORARY_FAILURES as exc:
+                if not can_repeat or retry > MAX_RETRIES:
+                    raise self._connection_error(exc) from exc
+                self._back_off(retry, status_code=None)
+                continue
+            except requests.exceptions.RequestException as exc:
+                raise self._connection_error(exc) from exc
+
+            status = response.status_code
+            if status < HTTPStatus.BAD_REQUEST:
+                return response
+            if status in _TEMPORARY_STATUSES and can_repeat and retry <= MAX_RETRIES:
+                self._back_off(retry, status_code=status)
+                continue
+            message = _github_message(response)
+            wait = secondary_limit_wait(status, response.headers, message)
+            if wait is not None:
+                # Safe for a write too: GitHub refused it, so it did nothing.
+                self._slow_down(wait, retry, status, message)
+                continue
+            if is_primary_limit(status, response.headers, message):
+                raise self._stop_for_primary_limit(response, message)
+            raise self._error_for(status, message)
+
+    def cancel(self) -> None:
+        """Stop the client for good, waking any thread that is waiting.
+
+        Waiting and later requests raise :class:`RequestCancelledError`. One
+        already on its way to GitHub finishes as normal.
+        """
+        self._gate.stop(lambda: RequestCancelledError("The request was cancelled."))
+
+    def stats(self) -> ClientStats:
+        """Return how many calls were made and what GitHub says is left."""
+        with self._stats_lock:
+            return ClientStats(rest_calls=self._rest_calls, limits=dict(self._limits))
+
+    def _send(
+        self, method: str, url: str, *, params: dict[str, Any] | None, json: Any
+    ) -> requests.Response:
+        """Send one request, count it, and note the limits in its response."""
+        with self._stats_lock:
+            self._rest_calls += 1
+        started = monotonic()
         try:
             response = self._session().request(
                 method,
@@ -158,17 +287,84 @@ class CattypusGitHubClient:
                 url,
                 type(exc).__name__,
             )
-            raise ConnectionFailedError(_describe_failure(exc, self._api_url)) from exc
+            raise
         _logger.debug(
             "request method=%s url=%s status=%d elapsed_ms=%d",
             method,
             url,
             response.status_code,
-            (time.monotonic() - started) * _MILLISECONDS_PER_SECOND,
+            (monotonic() - started) * _MILLISECONDS_PER_SECOND,
         )
-        if response.status_code >= HTTPStatus.BAD_REQUEST:
-            raise self._error_for(response)
+        limit = limit_status(response.headers)
+        if limit is not None:
+            resource = limit_resource(response.headers) or _DEFAULT_RESOURCE
+            with self._stats_lock:
+                self._limits[resource] = limit
         return response
+
+    def _back_off(self, retry: int, *, status_code: int | None) -> None:
+        """Wait before a retry: about 1, 2, then 4 seconds."""
+        seconds = _BACKOFF_BASE ** (retry - 1) + uniform(0, _MAX_JITTER_SECONDS)
+        self._report(
+            RetryEvent(attempt=retry, wait_seconds=seconds, status_code=status_code)
+        )
+        self._gate.back_off(seconds)
+
+    def _slow_down(
+        self, wait: int, retry: int, status: int, message: str | None
+    ) -> None:
+        """Pause every request as GitHub asked, or stop if that isn't allowed."""
+        if wait <= self._max_rest_wait and retry <= MAX_RETRIES:
+            _logger.warning("secondary rate limit status=%d wait=%ds", status, wait)
+            if self._gate.pause(wait):
+                self._report(WaitEvent(wait_seconds=wait))
+            return
+        if retry > MAX_RETRIES:
+            reason = f"still in effect after {MAX_RETRIES} retries."
+        else:
+            reason = f"in effect, and GitHub asked for a wait of {wait} seconds."
+        raise self._stop(
+            partial(
+                SecondaryRateLimitError,
+                f"GitHub's secondary rate limit is {reason}",
+                reset_at=time_after(wait),
+                status_code=status,
+                github_message=message,
+            )
+        )
+
+    def _stop_for_primary_limit(
+        self, response: requests.Response, message: str | None
+    ) -> CattypusError:
+        """Stop the client, and return the error that says when to come back."""
+        reset_at = reset_time(response.headers)
+        when = f" It resets at {reset_at:%Y-%m-%d %H:%M:%S} UTC." if reset_at else ""
+        return self._stop(
+            partial(
+                RateLimitError,
+                f"GitHub's API rate limit is used up.{when}",
+                reset_at=reset_at,
+                resource=limit_resource(response.headers),
+                status_code=response.status_code,
+                github_message=message,
+            )
+        )
+
+    def _stop(self, make_error: Callable[[], CattypusError]) -> CattypusError:
+        """Stop the client's other requests, and return this one's error."""
+        error = make_error()
+        _logger.warning("client stopped error=%s", type(error).__name__)
+        self._gate.stop(make_error)
+        return error
+
+    def _report(self, event: ClientEvent) -> None:
+        if self._on_event is not None:
+            self._on_event(event)
+
+    def _connection_error(
+        self, exc: requests.exceptions.RequestException
+    ) -> ConnectionFailedError:
+        return ConnectionFailedError(_describe_failure(exc, self._api_url))
 
     def _url_for(self, path: str) -> str:
         """Join *path* onto the API URL, refusing any other host."""
@@ -203,10 +399,8 @@ class CattypusGitHubClient:
         request.headers["Authorization"] = f"Bearer {self._token.value}"
         return request
 
-    def _error_for(self, response: requests.Response) -> CattypusError:
-        """Turn an error response into the exception that describes it."""
-        status = response.status_code
-        message = _github_message(response)
+    def _error_for(self, status: int, message: str | None) -> CattypusError:
+        """Turn an error status into the exception that describes it."""
         detail = f": {message}" if message else "."
         details = {"status_code": status, "github_message": message}
         if status == HTTPStatus.UNAUTHORIZED:

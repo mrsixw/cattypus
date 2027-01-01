@@ -4,8 +4,12 @@ from importlib.metadata import version
 
 from .client import (
     DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    DEFAULT_MAX_WAIT_SECONDS,
     DEFAULT_READ_TIMEOUT_SECONDS,
     GITHUB_URL,
+    MAX_RETRIES,
+    NEVER_WAIT,
+    WAIT_AS_LONG_AS_ASKED,
     CattypusGitHubClient,
 )
 from .errors import (
@@ -15,24 +19,40 @@ from .errors import (
     ForbiddenError,
     InvalidResponseError,
     NotFoundError,
+    RateLimitError,
+    RequestCancelledError,
+    SecondaryRateLimitError,
     UntrustedUrlError,
 )
+from .events import ClientEvent, ClientStats, RateLimitStatus, RetryEvent, WaitEvent
 from .tokens import DEFAULT_TOKEN_VARIABLES, Token, token_from_env
 
 __all__ = [
     "AuthenticationError",
     "CattypusError",
     "CattypusGitHubClient",
+    "ClientEvent",
+    "ClientStats",
     "ConnectionFailedError",
     "DEFAULT_CONNECT_TIMEOUT_SECONDS",
+    "DEFAULT_MAX_WAIT_SECONDS",
     "DEFAULT_READ_TIMEOUT_SECONDS",
     "DEFAULT_TOKEN_VARIABLES",
     "ForbiddenError",
     "GITHUB_URL",
     "InvalidResponseError",
+    "MAX_RETRIES",
+    "NEVER_WAIT",
     "NotFoundError",
+    "RateLimitError",
+    "RateLimitStatus",
+    "RequestCancelledError",
+    "RetryEvent",
+    "SecondaryRateLimitError",
     "Token",
     "UntrustedUrlError",
+    "WAIT_AS_LONG_AS_ASKED",
+    "WaitEvent",
     "__version__",
     "token_from_env",
 ]

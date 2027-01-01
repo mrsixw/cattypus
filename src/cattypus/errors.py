@@ -1,5 +1,7 @@
 """Everything that can go wrong, as one family of exceptions."""
 
+from datetime import datetime
+
 __all__ = [
     "AuthenticationError",
     "CattypusError",
@@ -7,6 +9,9 @@ __all__ = [
     "ForbiddenError",
     "InvalidResponseError",
     "NotFoundError",
+    "RateLimitError",
+    "RequestCancelledError",
+    "SecondaryRateLimitError",
     "UntrustedUrlError",
 ]
 
@@ -58,6 +63,40 @@ class ForbiddenError(CattypusError):
 
 class NotFoundError(CattypusError):
     """It doesn't exist, or this token isn't allowed to see it (HTTP 404)."""
+
+
+class RateLimitError(CattypusError):
+    """One of GitHub's rate limits is used up, and the client has stopped.
+
+    Attributes:
+        reset_at: When requests should work again, in UTC, or None if GitHub
+            didn't say.
+        resource: GitHub's name for the limit, such as ``core`` or ``search``,
+            if it gave one.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reset_at: datetime | None = None,
+        resource: str | None = None,
+        status_code: int | None = None,
+        github_message: str | None = None,
+    ) -> None:
+        super().__init__(
+            message, status_code=status_code, github_message=github_message
+        )
+        self.reset_at = reset_at
+        self.resource = resource
+
+
+class SecondaryRateLimitError(RateLimitError):
+    """GitHub asked for a longer pause than allowed, or kept asking for one."""
+
+
+class RequestCancelledError(CattypusError):
+    """The app cancelled the client, so the request wasn't sent or retried."""
 
 
 class ConnectionFailedError(CattypusError):
