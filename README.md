@@ -1,4 +1,4 @@
-<img src="docs/images/avatar.png" alt="A black and white cat looking down from a shelf" width="160">
+<img src="docs/images/banner.png" alt="cattypus: a small, sturdy GitHub API client. A black and white cat looks out from a shelf.">
 
 # 🐱🐙 cattypus
 
