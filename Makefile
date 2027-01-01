@@ -1,4 +1,4 @@
-.PHONY: sync format lint shellcheck actionlint spell test bats build
+.PHONY: sync format lint shellcheck actionlint spell test integration bats build
 
 # Pinned, and run through uvx, so CI and a laptop run the same version with
 # nothing to install by hand.
@@ -35,6 +35,11 @@ spell:
 
 test: sync
 	uv run --python $(PYTHON) pytest -v --cov
+
+# The client against fake-github, a real server. Needs Docker, or a
+# fake-backends checkout: see integration/conftest.py.
+integration:
+	uv run --python $(PYTHON) --group integration pytest -v integration
 
 # The release scripts' tests, run with the same pinned git-mkver CI uses.
 bats: $(MKVER)

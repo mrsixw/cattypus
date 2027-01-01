@@ -62,9 +62,11 @@ class ClientStats:
 
     Attributes:
         rest_calls: REST requests sent, counting each retry.
+        graphql_calls: GraphQL requests sent, counting each retry.
         limits: The latest state of each rate limit GitHub has mentioned, by
-            GitHub's name for it, such as ``core`` or ``search``.
+            GitHub's name for it, such as ``core``, ``search`` or ``graphql``.
     """
 
     rest_calls: int
+    graphql_calls: int
     limits: Mapping[str, RateLimitStatus]

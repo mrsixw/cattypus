@@ -3,7 +3,8 @@
 It is what makes threads sharing a client pause, stop and cancel together.
 """
 
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Hashable
 from threading import TIMEOUT_MAX, Condition
 from time import monotonic
 
@@ -13,23 +14,27 @@ __all__ = ["RequestGate"]
 
 
 class RequestGate:
-    """Holds requests back while paused, and refuses them once stopped."""
+    """Holds requests back while paused, and refuses them once stopped.
+
+    Requests pass through in lanes. A pause holds up one lane, and a stop
+    closes them all.
+    """
 
     def __init__(self) -> None:
         # Guards everything below, and wakes waiting threads on a stop.
         self._changed = Condition()
-        self._paused_until = 0.0
+        self._paused_until: defaultdict[Hashable, float] = defaultdict(float)
         self._make_error: Callable[[], CattypusError] | None = None
 
-    def wait_until_open(self) -> None:
-        """Return once no pause is running.
+    def wait_until_open(self, lane: Hashable) -> None:
+        """Return once no pause is running in *lane*.
 
         Raises:
             CattypusError: If the gate has been stopped, even while waiting.
         """
         with self._changed:
             # Read again after each wait: another thread may have extended it.
-            self._wait_until(lambda: self._paused_until)
+            self._wait_until(lambda: self._paused_until[lane])
 
     def back_off(self, seconds: float) -> None:
         """Hold up this thread alone for *seconds*.
@@ -41,8 +46,8 @@ class RequestGate:
             until = monotonic() + seconds
             self._wait_until(lambda: until)
 
-    def pause(self, seconds: float) -> bool:
-        """Hold up every request for *seconds*, extending any running pause.
+    def pause(self, lane: Hashable, seconds: float) -> bool:
+        """Hold up *lane* for *seconds*, extending any pause already running.
 
         Returns:
             Whether this began a pause, so that threads hitting one limit
@@ -50,9 +55,9 @@ class RequestGate:
         """
         with self._changed:
             now = monotonic()
-            began = self._paused_until <= now
-            self._paused_until = max(self._paused_until, now + seconds)
-            return began
+            until = self._paused_until[lane]
+            self._paused_until[lane] = max(until, now + seconds)
+            return until <= now
 
     def stop(self, make_error: Callable[[], CattypusError]) -> None:
         """Refuse every request from now on, waking any that are waiting.

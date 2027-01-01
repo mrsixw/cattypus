@@ -1,7 +1,7 @@
 # Agent Instructions
 
 ## Project Overview
-- **cattypus** (cat + octopus) is a small Python library with one client class, `CattypusGitHubClient`, shared by [breakfast](https://github.com/mrsixw/breakfast), [gh-snitch](https://github.com/mrsixw/gh-snitch) and [grind](https://github.com/mrsixw/grind).
+- **cattypus** is a small Python library with one client class, `CattypusGitHubClient`, shared by [breakfast](https://github.com/mrsixw/breakfast), [gh-snitch](https://github.com/mrsixw/gh-snitch) and [grind](https://github.com/mrsixw/grind).
 - The design is in [issue 1](https://github.com/mrsixw/cattypus/issues/1). Read it before changing the public API. Record a hard-to-reverse decision as an ADR in [docs/adr/](docs/adr/README.md), in the same PR.
 - It is separate from [five-clis](https://github.com/mrsixw/five-clis). Neither depends on the other.
 
@@ -21,13 +21,14 @@
 
 ## Commands
 - Package manager: **uv** (not pip). Python 3.11 or later.
-- `make format`, `make lint`, `make test`, `make bats`, `make build`. See the [README](README.md#developing).
+- `make format`, `make lint`, `make test`, `make integration`, `make bats`, `make build`. See the [README](README.md#developing).
 - **Before every commit:** `make format && make lint && make test`. Run `make bats` too when a script in `utils/` changes, and `make build` when packaging does.
 
 ## Testing
 - Write the failing test first, and see it fail.
 - `make test` fails below 95% line and branch coverage. Add a test that checks behaviour, never one that only runs the lines.
-- Fake only HTTP, with `requests-mock`, never cattypus's own functions. Check the request sent as well as the result.
+- **Unit tests** in `tests/` cover every branch. Fake only HTTP, with `requests-mock`, never cattypus's own functions. Check the request sent as well as the result.
+- **Integration tests** in `integration/` run the client against `fake-github` from [fake-backends](https://github.com/mrsixw/fake-backends). Keep them few: add one only for what faked HTTP can't show, such as real connection failures and GitHub's own paging links.
 - Every script in `utils/` is tested in `tests/bats/`.
 
 ## Module API contract
