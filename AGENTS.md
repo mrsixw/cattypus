@@ -26,6 +26,7 @@
 
 ## Testing
 - Write the failing test first, and see it fail.
+- `make test` fails below 95% line and branch coverage. Add a test that checks behaviour, never one that only runs the lines.
 - Fake only HTTP, with `requests-mock`, never cattypus's own functions. Check the request sent as well as the result.
 - Every script in `utils/` is tested in `tests/bats/`.
 

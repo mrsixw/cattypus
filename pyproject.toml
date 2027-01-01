@@ -22,6 +22,7 @@ Issues = "https://github.com/mrsixw/cattypus/issues"
 dev = [
     "black>=26.10.1,<27",
     "pytest>=9.2,<10",
+    "pytest-cov>=7.1,<8",
     "requests-mock>=1.12,<2",
     "ruff>=0.17.6,<0.18",
 ]
@@ -40,6 +41,16 @@ packages = ["src/cattypus"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# Measured by `make test`, not by a bare pytest: a single test covers too little
+# to pass.
+[tool.coverage.run]
+source_pkgs = ["cattypus"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
 
 [tool.ruff]
 target-version = "py311"

@@ -24,7 +24,7 @@ You need [uv](https://docs.astral.sh/uv/), and Node for the shell tests.
 | --- | --- |
 | `make format` | Fix formatting and lint |
 | `make lint` | Check lint, formatting, shell scripts, workflows and spelling |
-| `make test` | Run the tests (`PYTHON=3.14` picks another version) |
+| `make test` | Run the tests and check they cover at least 95% of the code (`PYTHON=3.14` picks another version) |
 | `make bats` | Test the release scripts |
 | `make build` | Build the package and check it installs |
 
