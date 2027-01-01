@@ -1,3 +1,5 @@
+<img src="docs/images/avatar.png" alt="A black and white cat looking down from a shelf" width="160">
+
 # 🐱🐙 cattypus
 
 A small, sturdy GitHub API client for Python: REST, GraphQL, retries and rate limits. Half cat, half octopus.
