@@ -34,7 +34,7 @@ spell:
 	uvx --from typos==$(TYPOS_VERSION) typos . .github
 
 test: sync
-	uv run --python $(PYTHON) pytest -v
+	uv run --python $(PYTHON) pytest -v --cov
 
 # The release scripts' tests, run with the same pinned git-mkver CI uses.
 bats: $(MKVER)
