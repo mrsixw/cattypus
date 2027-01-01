@@ -75,10 +75,12 @@ def test_paging_stops_when_the_caller_does(fake_github, client):
     assert len(fake_github.requests()) == 2
 
 
-def test_a_search_is_unwrapped(client):
-    # One page only: fake-github 0.3.0 sends no paging links for a search.
-    found = client.paginate("/search/issues", {"q": "is:issue"}, items_key="items")
-    assert len(list(found)) == 5
+def test_paging_unwraps_a_search(fake_github, client):
+    found = client.paginate(
+        "/search/issues", {"q": "is:issue", "per_page": 2}, items_key="items"
+    )
+    assert {issue["number"] for issue in found} == {1, 2, 3, 4, 5}
+    assert len(fake_github.requests()) == 3
 
 
 def test_stats_match_what_github_saw(client):

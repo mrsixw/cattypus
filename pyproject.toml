@@ -29,7 +29,7 @@ dev = [
 # For `make integration` only. Keep the version in step with the fake-github
 # image in integration/conftest.py.
 integration = [
-    "fake-backends-testing @ git+https://github.com/mrsixw/fake-backends@v0.3.0#subdirectory=helper",
+    "fake-backends-testing @ git+https://github.com/mrsixw/fake-backends@v0.3.1#subdirectory=helper",
 ]
 
 [build-system]

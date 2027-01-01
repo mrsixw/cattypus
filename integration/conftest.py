@@ -14,8 +14,8 @@ TOKEN = "token-alice"
 fake_github = fake_fixture(
     "github",
     # Keep the version in step with fake-backends-testing in pyproject.toml.
-    image="ghcr.io/mrsixw/fake-github:0.3.0"
-    "@sha256:2b598ee3f9b8a9eeca6f3d9a354d11987cb3d4e5498359c981e20e73afe70624",
+    image="ghcr.io/mrsixw/fake-github:0.3.1"
+    "@sha256:b889bbccb243a27dda195bec87bf613dd0a01ff08acc0a256ea1a2f2876a4613",
     seed={
         "tokens": {TOKEN: "alice"},
         "repos": [

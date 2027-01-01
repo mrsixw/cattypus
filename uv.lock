@@ -74,7 +74,7 @@ dev = [
     { name = "requests-mock", specifier = ">=1.12,<2" },
     { name = "ruff", specifier = ">=0.17.6,<0.18" },
 ]
-integration = [{ name = "fake-backends-testing", git = "https://github.com/mrsixw/fake-backends?subdirectory=helper&rev=v0.3.0" }]
+integration = [{ name = "fake-backends-testing", git = "https://github.com/mrsixw/fake-backends?subdirectory=helper&rev=v0.3.1" }]
 
 [[package]]
 name = "certifi"
@@ -378,8 +378,8 @@ wheels = [
 
 [[package]]
 name = "fake-backends-testing"
-version = "0.3.0"
-source = { git = "https://github.com/mrsixw/fake-backends?subdirectory=helper&rev=v0.3.0#0ef1e95ba5beba315982f5cf01b80e664bf14389" }
+version = "0.3.1"
+source = { git = "https://github.com/mrsixw/fake-backends?subdirectory=helper&rev=v0.3.1#ec50ecc9af910dcf02be145168e7c860cc212611" }
 dependencies = [
     { name = "pytest" },
 ]
