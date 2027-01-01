@@ -64,4 +64,6 @@ locale = "en-gb"
 extend-ignore-re = [
     # The HTTP header, quoted or followed by its colon.
     "['\"`]Authorization['\"`:]",
+    # Python's name for HTTP 401.
+    "\\bHTTPStatus\\.UNAUTHORIZED\\b",
 ]
