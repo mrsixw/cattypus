@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#
+# A stand-in for gh in the release tests. It records a release create's
+# arguments, one per line, under GH_STUB_LOG, and refuses any other call.
+
+set -euo pipefail
+
+if [[ "${1:-} ${2:-}" != "release create" ]]; then
+  echo "gh stub: unexpected call: $*" >&2
+  exit 1
+fi
+printf '%s\n' "$@" > "${GH_STUB_LOG}/release-args"

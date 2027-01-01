@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Releases from main run one at a time, so two quick merges cannot both
+# compute the same next version. A newer queued run replaces an older queued
+# one, and still releases its commits, because it sits on top of them. Pull
+# request runs cancel a superseded run of the same branch.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - run: make lint
+
+  # The oldest Python the apps support, and the newest.
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - run: make test PYTHON=${{ matrix.python }}
+
+  # The release scripts, against a throwaway repo and the pinned git-mkver.
+  bats:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make bats
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The package takes its version from the tags.
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.0
+      - run: make build
+      # As the release job builds it, so a fault there shows up before a merge.
+      # The version is arbitrary.
+      - run: make build VERSION=1.2.3
+
+  # What version would merging this release? Printed on every pull request,
+  # so a surprise major bump is seen before the merge, not after it.
+  version:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # mkver reads every tag and the commits since the last one.
+          fetch-depth: 0
+      - name: Install git-mkver
+        run: utils/install_git_mkver.sh
+      - run: utils/next_version.sh --report
+
+  # Pushes to main only. The tag is the only record of a version, so nothing
+  # is pushed to main and the workflow's own token is enough.
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [lint, test, bats, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.0
+      - name: Install git-mkver
+        run: utils/install_git_mkver.sh
+      - id: next
+        run: utils/next_version.sh >> "$GITHUB_OUTPUT"
+      # HEAD is not tagged until the release succeeds, so the build is told its
+      # version rather than reading it from a tag.
+      - if: steps.next.outputs.release == 'true'
+        run: make build VERSION="${{ steps.next.outputs.version }}"
+      - if: steps.next.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: utils/create_release.sh "${{ steps.next.outputs.version }}" dist

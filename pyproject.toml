@@ -1,0 +1,67 @@
+[project]
+name = "cattypus"
+dynamic = ["version"]
+description = "A small, sturdy GitHub API client: REST, GraphQL, retries and rate limits"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Steve Williams" }]
+# The apps that depend on this set the floor.
+requires-python = ">=3.11"
+# requests is the only runtime dependency, by design. tests/test_package.py
+# holds that line.
+dependencies = [
+    "requests>=2.34,<3",
+]
+
+[project.urls]
+Repository = "https://github.com/mrsixw/cattypus"
+Issues = "https://github.com/mrsixw/cattypus/issues"
+
+[dependency-groups]
+dev = [
+    "black>=26.10.1,<27",
+    "pytest>=9.2,<10",
+    "requests-mock>=1.12,<2",
+    "ruff>=0.17.6,<0.18",
+]
+
+[build-system]
+requires = ["hatchling>=1.33", "hatch-vcs>=0.5"]
+build-backend = "hatchling.build"
+
+# The version is the latest v* tag. See docs/adr/0001-release-from-tags.md.
+[tool.hatch.version]
+source = "vcs"
+raw-options = { tag_regex = "^v(?P<version>\\d+\\.\\d+\\.\\d+)$", fallback_version = "0.0.0" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cattypus"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+# PLR2004 is the no-magic-numbers rule.
+select = ["E", "F", "I", "B", "BLE", "UP", "PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests assert against literal expected values by design.
+"tests/**" = ["PLR2004"]
+
+[tool.black]
+line-length = 88
+target-version = ["py311"]
+
+# British English. The patterns below are names someone else chose, which keep
+# their own spelling.
+[tool.typos.default]
+locale = "en-gb"
+extend-ignore-re = [
+    # The HTTP header, quoted or followed by its colon.
+    "['\"`]Authorization['\"`:]",
+]
