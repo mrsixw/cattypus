@@ -6,6 +6,7 @@ SHELLCHECK_VERSION := 0.11.0.1
 ACTIONLINT_VERSION := 1.7.12.25
 TYPOS_VERSION := 1.48.0
 BATS_VERSION := 1.13.0
+TWINE_VERSION := 7.0.0
 SHELL_SOURCES := $(wildcard utils/*.sh) tests/bats/stubs/gh
 MKVER := .tools/bin/git-mkver
 
@@ -51,12 +52,13 @@ $(MKVER):
 # Builds the wheel and sdist, then installs the wheel on its own to prove it
 # works outside this checkout. The version comes from the tags, unless VERSION
 # names one: a release is built before its tag exists. The build fails if the
-# result doesn't carry that version.
+# result doesn't carry that version, or if PyPI would refuse it.
 VERSION ?=
 
 build:
 	rm -rf dist
 	$(if $(VERSION),SETUPTOOLS_SCM_PRETEND_VERSION=$(VERSION)) uv build
 	$(if $(VERSION),test -f dist/cattypus-$(VERSION)-py3-none-any.whl)
+	uvx twine==$(TWINE_VERSION) check --strict dist/*
 	uv run --isolated --no-project --python $(PYTHON) --with dist/*.whl \
 		python -c "import cattypus; print('cattypus', cattypus.__version__)"

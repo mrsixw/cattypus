@@ -5,3 +5,4 @@ Short records of hard-to-reverse choices: what was decided, why, and what else w
 | ADR | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-release-from-tags.md) | Release from tags, without pushing a version commit | Accepted |
+| [0002](0002-publish-to-pypi.md) | Publish to PyPI with Trusted Publishing | Accepted |
