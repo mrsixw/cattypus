@@ -1,3 +1,5 @@
+<img src="docs/images/banner.png" alt="cattypus: a small, sturdy GitHub API client. A black and white cat looks out from a shelf.">
+
 # 🐱🐙 cattypus
 
 A small, sturdy GitHub API client for Python: REST, GraphQL, retries and rate limits. Half cat, half octopus.
