@@ -1,16 +1,19 @@
 """Everything that can go wrong, as one family of exceptions."""
 
 from datetime import datetime
+from typing import Any
 
 __all__ = [
     "AuthenticationError",
     "CattypusError",
     "ConnectionFailedError",
     "ForbiddenError",
+    "GraphQLError",
     "InvalidResponseError",
     "NotFoundError",
     "RateLimitError",
     "RequestCancelledError",
+    "ResourceLimitError",
     "SecondaryRateLimitError",
     "UntrustedUrlError",
 ]
@@ -93,6 +96,34 @@ class RateLimitError(CattypusError):
 
 class SecondaryRateLimitError(RateLimitError):
     """GitHub asked for a longer pause than allowed, or kept asking for one."""
+
+
+class GraphQLError(CattypusError):
+    """GitHub answered a GraphQL query with errors that weren't allowed.
+
+    Attributes:
+        errors: The first few errors, as GitHub sent them.
+        error_count: How many there were in all.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        errors: tuple[Any, ...] = (),
+        error_count: int = 0,
+        status_code: int | None = None,
+        github_message: str | None = None,
+    ) -> None:
+        super().__init__(
+            message, status_code=status_code, github_message=github_message
+        )
+        self.errors = errors
+        self.error_count = error_count
+
+
+class ResourceLimitError(GraphQLError):
+    """The query asked for too much at once. A smaller one may work."""
 
 
 class RequestCancelledError(CattypusError):

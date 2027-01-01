@@ -26,6 +26,11 @@ dev = [
     "requests-mock>=1.12,<2",
     "ruff>=0.17.6,<0.18",
 ]
+# For `make integration` only. Keep the version in step with the fake-github
+# image in integration/conftest.py.
+integration = [
+    "fake-backends-testing @ git+https://github.com/mrsixw/fake-backends@v0.3.0#subdirectory=helper",
+]
 
 [build-system]
 requires = ["hatchling>=1.33", "hatch-vcs>=0.5"]
@@ -63,6 +68,7 @@ select = ["E", "F", "I", "B", "BLE", "UP", "PLR2004"]
 [tool.ruff.lint.per-file-ignores]
 # Tests assert against literal expected values by design.
 "tests/**" = ["PLR2004"]
+"integration/**" = ["PLR2004"]
 
 [tool.black]
 line-length = 88

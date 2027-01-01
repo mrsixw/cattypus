@@ -59,6 +59,9 @@ dev = [
     { name = "requests-mock" },
     { name = "ruff" },
 ]
+integration = [
+    { name = "fake-backends-testing" },
+]
 
 [package.metadata]
 requires-dist = [{ name = "requests", specifier = ">=2.34,<3" }]
@@ -71,6 +74,7 @@ dev = [
     { name = "requests-mock", specifier = ">=1.12,<2" },
     { name = "ruff", specifier = ">=0.17.6,<0.18" },
 ]
+integration = [{ name = "fake-backends-testing", git = "https://github.com/mrsixw/fake-backends?subdirectory=helper&rev=v0.3.0" }]
 
 [[package]]
 name = "certifi"
@@ -370,6 +374,14 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d3/f4/057fe8460ed06e4164d2561c4a0e02185a669fab40749eb383af771ac313/coverage-7.18.1-cp315-cp315t-win_amd64.whl", hash = "sha256:fc848d9bd3885a767a2d58deba75b33cc3aea4eb9dc4fa037b438a4187c49164", size = 234837, upload-time = "2026-12-27T02:52:50.449Z" },
     { url = "https://files.pythonhosted.org/packages/32/7c/6baed2669ed7008b70ab8d318197faf62864b861c698e172c2ea505cc65d/coverage-7.18.1-cp315-cp315t-win_arm64.whl", hash = "sha256:e71cb1d1555593d6a30bf259e28ac314332ba2aeed3d7d5d8abe4f96d351d916", size = 234625, upload-time = "2026-12-27T02:52:51.936Z" },
     { url = "https://files.pythonhosted.org/packages/e4/2d/27ee839feb643c61e1c836a1f259e7e8189368a27dfdd10729c4c1d8296e/coverage-7.18.1-py3-none-any.whl", hash = "sha256:486a562b751ef2c6126841d18bfdea0b74ad499ddebf2ed9b0ed229102f85610", size = 222806, upload-time = "2026-12-27T02:52:53.147Z" },
+]
+
+[[package]]
+name = "fake-backends-testing"
+version = "0.3.0"
+source = { git = "https://github.com/mrsixw/fake-backends?subdirectory=helper&rev=v0.3.0#0ef1e95ba5beba315982f5cf01b80e664bf14389" }
+dependencies = [
+    { name = "pytest" },
 ]
 
 [[package]]

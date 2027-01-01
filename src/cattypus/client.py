@@ -3,14 +3,16 @@
 import logging
 import math
 import threading
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Collection, Iterator
+from enum import Enum
 from functools import partial
 from http import HTTPStatus
 from importlib.metadata import version
 from random import uniform
 from time import monotonic
 from typing import Any
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import SplitResult, parse_qs, urlsplit
 
 import requests
 
@@ -28,14 +30,16 @@ from .errors import (
 )
 from .events import ClientEvent, ClientStats, RateLimitStatus, RetryEvent, WaitEvent
 from .gate import RequestGate
+from .graphql import GraphQLResult, check_is_query, errors_in, read_result
 from .ratelimits import (
-    is_primary_limit,
     limit_resource,
     limit_status,
+    refusal_in_errors,
+    refusal_in_response,
     reset_time,
-    secondary_limit_wait,
     time_after,
 )
+from .text import one_line
 from .tokens import Token
 
 __all__ = [
@@ -56,9 +60,11 @@ DEFAULT_READ_TIMEOUT_SECONDS = 30
 
 #: How many times a request is sent again before giving up.
 MAX_RETRIES = 3
-#: For ``max_rest_wait``: raise at once when GitHub asks for a pause.
+#: For ``max_rest_wait`` and ``max_graphql_wait``: raise at once when GitHub
+#: asks for a pause.
 NEVER_WAIT = 0
-#: For ``max_rest_wait``: pause for however long GitHub asks.
+#: For ``max_rest_wait`` and ``max_graphql_wait``: pause for however long
+#: GitHub asks.
 WAIT_AS_LONG_AS_ASKED = math.inf
 #: The longest pause GitHub may ask for if the app doesn't choose a limit.
 DEFAULT_MAX_WAIT_SECONDS = 60
@@ -79,12 +85,15 @@ _TEMPORARY_FAILURES = (
     requests.exceptions.ConnectionError,
     requests.exceptions.Timeout,
 )
-# Older Enterprise servers don't name the limit a request spent from.
-_DEFAULT_RESOURCE = "core"
 
 # github.com serves its API from another host; Enterprise uses a path.
 _GITHUB_API_URL = "https://api.github.com"
 _ENTERPRISE_REST_PATH = "/api/v3"
+_ENTERPRISE_GRAPHQL_PATH = "/api/graphql"
+_GRAPHQL_PATH = "/graphql"
+
+_PER_PAGE = "per_page"
+_MAX_PAGE_SIZE = 100
 
 _ACCEPT = "application/vnd.github+json"
 _API_VERSION = "2022-11-28"
@@ -97,6 +106,17 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 _logger = logging.getLogger("cattypus")
 # A library leaves it to the app to decide where its log goes.
 _logger.addHandler(logging.NullHandler())
+
+
+class _Api(Enum):
+    """GitHub's two APIs, which pause apart. They share a stop.
+
+    Each value is the rate limit its calls spend from when GitHub doesn't say,
+    as older Enterprise servers don't.
+    """
+
+    REST = "core"
+    GRAPHQL = "graphql"
 
 
 class CattypusGitHubClient:
@@ -120,6 +140,7 @@ class CattypusGitHubClient:
             asks REST calls to slow down. A longer one raises
             :class:`SecondaryRateLimitError`. :data:`NEVER_WAIT` and
             :data:`WAIT_AS_LONG_AS_ASKED` are the extremes.
+        max_graphql_wait: The same for GraphQL, which pauses on its own.
         on_event: Called with a :class:`RetryEvent` or :class:`WaitEvent`
             before each retry or pause, on the thread that is making the
             request.
@@ -138,22 +159,24 @@ class CattypusGitHubClient:
         connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
         read_timeout: float = DEFAULT_READ_TIMEOUT_SECONDS,
         max_rest_wait: float = DEFAULT_MAX_WAIT_SECONDS,
+        max_graphql_wait: float = DEFAULT_MAX_WAIT_SECONDS,
         on_event: Callable[[ClientEvent], None] | None = None,
     ) -> None:
-        # Written this way round because every comparison with NaN is false.
-        if not max_rest_wait >= NEVER_WAIT:
-            raise ValueError("max_rest_wait must be a number of seconds, 0 or more.")
+        self._max_waits = {
+            _Api.REST: _checked_wait("max_rest_wait", max_rest_wait),
+            _Api.GRAPHQL: _checked_wait("max_graphql_wait", max_graphql_wait),
+        }
         self._token = token if isinstance(token, Token) else Token(token)
         self._api_url = _rest_url(github_url, api_url)
+        self._graphql_url = _graphql_url(self._api_url)
         self._origin = _origin(urlsplit(self._api_url))
         self._user_agent = user_agent or f"cattypus/{version('cattypus')}"
         self._timeout = (connect_timeout, read_timeout)
         self._local = threading.local()
-        self._max_rest_wait = max_rest_wait
         self._on_event = on_event
         self._gate = RequestGate()
         self._stats_lock = threading.Lock()
-        self._rest_calls = 0
+        self._calls: Counter[_Api] = Counter()
         self._limits: dict[str, RateLimitStatus] = {}
 
     def rest(
@@ -176,13 +199,7 @@ class CattypusGitHubClient:
         response = self.request(method, path, params=params, json=json)
         if response.status_code == HTTPStatus.NO_CONTENT:
             return None
-        try:
-            return response.json()
-        except ValueError as exc:
-            raise InvalidResponseError(
-                f"GitHub's reply to {method} {path} was not valid JSON.",
-                status_code=response.status_code,
-            ) from exc
+        return _parse_json(response, f"{method} {path}")
 
     def request(
         self,
@@ -219,37 +236,94 @@ class CattypusGitHubClient:
             ConnectionFailedError: If GitHub couldn't be reached.
             CattypusError: For any other error status.
         """
-        url = self._url_for(path)
-        can_repeat = method.upper() in _READ_METHODS
-        retry = 0  # Which retry comes next, should this attempt need one.
-        while True:
-            retry += 1
-            self._gate.wait_until_open()
-            try:
-                response = self._send(method, url, params=params, json=json)
-            except _TEMPORARY_FAILURES as exc:
-                if not can_repeat or retry > MAX_RETRIES:
-                    raise self._connection_error(exc) from exc
-                self._back_off(retry, status_code=None)
-                continue
-            except requests.exceptions.RequestException as exc:
-                raise self._connection_error(exc) from exc
+        return self._call(
+            _Api.REST,
+            method,
+            self._url_for(path),
+            params=params,
+            json=json,
+            can_repeat=method.upper() in _READ_METHODS,
+        )
 
-            status = response.status_code
-            if status < HTTPStatus.BAD_REQUEST:
-                return response
-            if status in _TEMPORARY_STATUSES and can_repeat and retry <= MAX_RETRIES:
-                self._back_off(retry, status_code=status)
-                continue
-            message = _github_message(response)
-            wait = secondary_limit_wait(status, response.headers, message)
-            if wait is not None:
-                # Safe for a write too: GitHub refused it, so it did nothing.
-                self._slow_down(wait, retry, status, message)
-                continue
-            if is_primary_limit(status, response.headers, message):
-                raise self._stop_for_primary_limit(response, message)
-            raise self._error_for(status, message)
+    def paginate(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        items_key: str | None = None,
+    ) -> Iterator[Any]:
+        """Yield every item of a REST list, one at a time.
+
+        Each page is fetched only when its first item is needed, so a caller
+        that stops early saves the rest. Nothing is sent before the first.
+
+        Args:
+            path: The API path, as for :meth:`request`.
+            params: Query parameters. ``per_page`` is GitHub's maximum of 100
+                unless given here or in *path*.
+            items_key: Where the list is, in a reply that wraps it, such as
+                ``items`` for a search.
+
+        Raises:
+            InvalidResponseError: If a page doesn't hold a list.
+            CattypusError: If a call failed, as for :meth:`request`.
+        """
+        params = dict(params or {})
+        if _PER_PAGE not in parse_qs(urlsplit(path).query):
+            params.setdefault(_PER_PAGE, _MAX_PAGE_SIZE)
+        next_url: str | None = path
+        while next_url:
+            response = self.request("GET", next_url, params=params)
+            body = _parse_json(response, f"GET {path}")
+            if items_key is not None:
+                body = body.get(items_key) if isinstance(body, dict) else None
+            if not isinstance(body, list):
+                raise InvalidResponseError(
+                    f"GitHub's reply to GET {path} did not hold a list.",
+                    status_code=response.status_code,
+                )
+            yield from body
+            # GitHub's link already carries the parameters.
+            next_url = response.links.get("next", {}).get("url")
+            params = None
+
+    def graphql(
+        self,
+        query: str,
+        variables: dict[str, Any] | None = None,
+        *,
+        allow_errors: Collection[str] = (),
+    ) -> GraphQLResult:
+        """Run one GraphQL query and return its data.
+
+        A query that meets a temporary failure is retried, so mutations are
+        refused: repeating one isn't safe.
+
+        Args:
+            query: The query document.
+            variables: Values for the query's variables.
+            allow_errors: Types of error, such as ``NOT_FOUND``, to return
+                beside the data. Any other error raises, and a rate limit
+                always does.
+
+        Raises:
+            ValueError: If *query* isn't a query. Nothing is sent.
+            ResourceLimitError: If every error says the query was too big.
+            GraphQLError: If the reply holds errors that aren't allowed.
+            InvalidResponseError: If the reply isn't a GraphQL reply.
+            CattypusError: If the call failed, as for :meth:`request`.
+        """
+        check_is_query(query)
+        if isinstance(allow_errors, str):
+            allow_errors = {allow_errors}
+        response = self._call(
+            _Api.GRAPHQL,
+            "POST",
+            self._graphql_url,
+            json={"query": query, "variables": variables or {}},
+            can_repeat=True,
+        )
+        return read_result(_graphql_body(response), allow_errors)
 
     def cancel(self) -> None:
         """Stop the client for good, waking any thread that is waiting.
@@ -262,14 +336,78 @@ class CattypusGitHubClient:
     def stats(self) -> ClientStats:
         """Return how many calls were made and what GitHub says is left."""
         with self._stats_lock:
-            return ClientStats(rest_calls=self._rest_calls, limits=dict(self._limits))
+            return ClientStats(
+                rest_calls=self._calls[_Api.REST],
+                graphql_calls=self._calls[_Api.GRAPHQL],
+                limits=dict(self._limits),
+            )
+
+    def _call(
+        self,
+        api: _Api,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json: Any = None,
+        can_repeat: bool,
+    ) -> requests.Response:
+        """Send a request until it succeeds, or raise once it can't.
+
+        Args:
+            can_repeat: Whether it is safe to send again after a failure that
+                may have happened once GitHub had acted on it.
+        """
+        retry = 0  # Which retry comes next, should this attempt need one.
+        while True:
+            retry += 1
+            self._gate.wait_until_open(api)
+            try:
+                response = self._send(api, method, url, params=params, json=json)
+            except _TEMPORARY_FAILURES as exc:
+                if not can_repeat or retry > MAX_RETRIES:
+                    raise self._connection_error(exc) from exc
+                self._back_off(retry, status_code=None)
+                continue
+            except requests.exceptions.RequestException as exc:
+                raise self._connection_error(exc) from exc
+
+            status = response.status_code
+            if status in _TEMPORARY_STATUSES and can_repeat and retry <= MAX_RETRIES:
+                self._back_off(retry, status_code=status)
+                continue
+            message = None
+            refusal = None
+            if status >= HTTPStatus.BAD_REQUEST:
+                message = _github_message(response)
+                refusal = refusal_in_response(status, response.headers, message)
+            elif api is _Api.GRAPHQL:
+                errors = errors_in(_graphql_body(response))
+                refusal = refusal_in_errors(response.headers, errors)
+            if refusal is not None:
+                if refusal.wait_seconds is None:
+                    raise self._stop_for_primary_limit(api, response, refusal.message)
+                # Safe for a write too: GitHub refused it, so it did nothing.
+                self._slow_down(
+                    api, refusal.wait_seconds, retry, status, refusal.message
+                )
+                continue
+            if status >= HTTPStatus.BAD_REQUEST:
+                raise self._error_for(status, message)
+            return response
 
     def _send(
-        self, method: str, url: str, *, params: dict[str, Any] | None, json: Any
+        self,
+        api: _Api,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, Any] | None,
+        json: Any,
     ) -> requests.Response:
         """Send one request, count it, and note the limits in its response."""
         with self._stats_lock:
-            self._rest_calls += 1
+            self._calls[api] += 1
         started = monotonic()
         try:
             response = self._session().request(
@@ -297,7 +435,7 @@ class CattypusGitHubClient:
         )
         limit = limit_status(response.headers)
         if limit is not None:
-            resource = limit_resource(response.headers) or _DEFAULT_RESOURCE
+            resource = limit_resource(response.headers) or api.value
             with self._stats_lock:
                 self._limits[resource] = limit
         return response
@@ -311,12 +449,12 @@ class CattypusGitHubClient:
         self._gate.back_off(seconds)
 
     def _slow_down(
-        self, wait: int, retry: int, status: int, message: str | None
+        self, api: _Api, wait: int, retry: int, status: int, message: str | None
     ) -> None:
-        """Pause every request as GitHub asked, or stop if that isn't allowed."""
-        if wait <= self._max_rest_wait and retry <= MAX_RETRIES:
+        """Pause one API as GitHub asked, or stop if that isn't allowed."""
+        if wait <= self._max_waits[api] and retry <= MAX_RETRIES:
             _logger.warning("secondary rate limit status=%d wait=%ds", status, wait)
-            if self._gate.pause(wait):
+            if self._gate.pause(api, wait):
                 self._report(WaitEvent(wait_seconds=wait))
             return
         if retry > MAX_RETRIES:
@@ -334,7 +472,7 @@ class CattypusGitHubClient:
         )
 
     def _stop_for_primary_limit(
-        self, response: requests.Response, message: str | None
+        self, api: _Api, response: requests.Response, message: str | None
     ) -> CattypusError:
         """Stop the client, and return the error that says when to come back."""
         reset_at = reset_time(response.headers)
@@ -344,7 +482,7 @@ class CattypusGitHubClient:
                 RateLimitError,
                 f"GitHub's API rate limit is used up.{when}",
                 reset_at=reset_at,
-                resource=limit_resource(response.headers),
+                resource=limit_resource(response.headers) or api.value,
                 status_code=response.status_code,
                 github_message=message,
             )
@@ -437,6 +575,22 @@ def _rest_url(github_url: str | None, api_url: str | None) -> str:
     return f"{web_url}{_ENTERPRISE_REST_PATH}"
 
 
+def _graphql_url(api_url: str) -> str:
+    """Return the GraphQL address that goes with a REST API address."""
+    if api_url.endswith(_ENTERPRISE_REST_PATH):
+        server = api_url.removesuffix(_ENTERPRISE_REST_PATH)
+        return f"{server}{_ENTERPRISE_GRAPHQL_PATH}"
+    return f"{api_url}{_GRAPHQL_PATH}"
+
+
+def _checked_wait(option: str, seconds: float) -> float:
+    """Return *seconds*, or raise ValueError if nobody could wait that long."""
+    # Written this way round because every comparison with NaN is false.
+    if not seconds >= NEVER_WAIT:
+        raise ValueError(f"{option} must be a number of seconds, 0 or more.")
+    return seconds
+
+
 def _checked_url(option: str, url: str) -> str:
     """Return *url* without a trailing slash, or raise ValueError."""
     problem = f"{option} must be an http:// or https:// address."
@@ -469,10 +623,29 @@ def _github_message(response: requests.Response) -> str | None:
         text = response.text
     else:
         text = body.get("message") if isinstance(body, dict) else None
-    line = " ".join(str(text or "").split())
-    if len(line) > _MAX_MESSAGE_LENGTH:
-        line = f"{line[:_MAX_MESSAGE_LENGTH]}…"
-    return line or None
+    return one_line(text or "", _MAX_MESSAGE_LENGTH) or None
+
+
+def _parse_json(response: requests.Response, call: str) -> Any:
+    """Return the JSON in a successful response to *call*."""
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise InvalidResponseError(
+            f"GitHub's reply to {call} was not valid JSON.",
+            status_code=response.status_code,
+        ) from exc
+
+
+def _graphql_body(response: requests.Response) -> dict[str, Any]:
+    """Return a successful GraphQL response's JSON, which must be an object."""
+    body = _parse_json(response, "a GraphQL query")
+    if not isinstance(body, dict):
+        raise InvalidResponseError(
+            "GitHub's reply to a GraphQL query was not a JSON object.",
+            status_code=response.status_code,
+        )
+    return body
 
 
 def _describe_failure(exc: requests.exceptions.RequestException, api_url: str) -> str:

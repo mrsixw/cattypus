@@ -318,7 +318,7 @@ def test_stats_count_every_call_and_keep_each_limit(requests_mock, client):
     client.rest("GET", "/thing")
     client.rest("GET", "/thing/search")
     stats = client.stats()
-    assert stats.rest_calls == 3
+    assert (stats.rest_calls, stats.graphql_calls) == (3, 0)
     assert stats.limits == {
         "core": RateLimitStatus(remaining=4999, reset_at=RESET_AT),
         "search": RateLimitStatus(remaining=29, reset_at=RESET_AT),

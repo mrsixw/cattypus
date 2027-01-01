@@ -17,14 +17,17 @@ from .errors import (
     CattypusError,
     ConnectionFailedError,
     ForbiddenError,
+    GraphQLError,
     InvalidResponseError,
     NotFoundError,
     RateLimitError,
     RequestCancelledError,
+    ResourceLimitError,
     SecondaryRateLimitError,
     UntrustedUrlError,
 )
 from .events import ClientEvent, ClientStats, RateLimitStatus, RetryEvent, WaitEvent
+from .graphql import GraphQLResult
 from .tokens import DEFAULT_TOKEN_VARIABLES, Token, token_from_env
 
 __all__ = [
@@ -40,6 +43,8 @@ __all__ = [
     "DEFAULT_TOKEN_VARIABLES",
     "ForbiddenError",
     "GITHUB_URL",
+    "GraphQLError",
+    "GraphQLResult",
     "InvalidResponseError",
     "MAX_RETRIES",
     "NEVER_WAIT",
@@ -47,6 +52,7 @@ __all__ = [
     "RateLimitError",
     "RateLimitStatus",
     "RequestCancelledError",
+    "ResourceLimitError",
     "RetryEvent",
     "SecondaryRateLimitError",
     "Token",

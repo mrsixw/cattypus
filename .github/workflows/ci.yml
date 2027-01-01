@@ -36,6 +36,14 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
       - run: make test PYTHON=${{ matrix.python }}
 
+  # The client against fake-github, over real connections.
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - run: make integration
+
   # The release scripts, against a throwaway repo and the pinned git-mkver.
   bats:
     runs-on: ubuntu-latest
@@ -74,7 +82,7 @@ jobs:
   # is pushed to main and the workflow's own token is enough.
   release:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: [lint, test, bats, build]
+    needs: [lint, test, integration, bats, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
