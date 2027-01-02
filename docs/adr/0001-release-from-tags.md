@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2027-01-01. Tracked by [issue 2](https://github.com/mrsixw/cattypus/issues/2).
+Accepted, 2027-01-01. Tracked by [issue 2](https://github.com/mrsixw/cattypus/issues/2). Releases also go to PyPI since [ADR 0002](0002-publish-to-pypi.md), and apps install from there.
 
 ## Context
 

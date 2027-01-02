@@ -1,4 +1,4 @@
-<img src="docs/images/banner.png" alt="cattypus: a small, sturdy GitHub API client. A black and white cat looks out from a shelf.">
+<img src="https://raw.githubusercontent.com/mrsixw/cattypus/main/docs/images/banner.png" alt="cattypus: a small, sturdy GitHub API client. A black and white cat looks out from a shelf.">
 
 # 🐱🐙 cattypus
 
@@ -8,13 +8,13 @@ It is being built to replace the separate GitHub clients in [breakfast](https://
 
 ## Installing
 
-Python 3.11 or later. Pin a [release](https://github.com/mrsixw/cattypus/releases) tag:
+Python 3.11 or later:
 
-```toml
-dependencies = [
-  "cattypus @ git+https://github.com/mrsixw/cattypus@v0.1.0",
-]
+```bash
+uv add cattypus  # or: pip install cattypus
 ```
+
+Until version 1.0, a minor release may change the API, so stay within one: `cattypus>=0.4,<0.5`.
 
 ## Using it
 
@@ -103,8 +103,8 @@ You need [uv](https://docs.astral.sh/uv/), and Node for the shell tests.
 | `make bats` | Test the release scripts |
 | `make build` | Build the package and check it installs |
 
-Decisions are recorded in [docs/adr](docs/adr/README.md), and contributor rules are in [AGENTS.md](AGENTS.md).
+Decisions are recorded in [docs/adr](https://github.com/mrsixw/cattypus/blob/main/docs/adr/README.md), and contributor rules are in [AGENTS.md](https://github.com/mrsixw/cattypus/blob/main/AGENTS.md).
 
 ## Licence
 
-[MIT](LICENSE)
+[MIT](https://github.com/mrsixw/cattypus/blob/main/LICENSE)
